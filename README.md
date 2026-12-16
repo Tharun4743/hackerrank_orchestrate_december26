@@ -14,20 +14,50 @@
 
 ---
 
-## 📊 Visual Preview & System Architecture
+## 📊 Visual Preview
 
 > **Verified Pipeline Evaluation (`code/evaluation/evaluation.md`):** **500 / 500** scored cases **PASS** (0 WARN, 0 FAIL) across budget reconciliation, scope eligibility, spend caps, `as_of` citation verification, and structured JSON output contracts.
 
+---
+
+## Existing Solutions & Critical Gaps
+
+- **Temporal Data Leakage in Standard Analytics**: Naive SQL queries or LLM pipelines often aggregate full-table metrics without enforcing strict `as_of` timestamp cutoffs, leaking future delivery, outcome, or A/B test data into historical budget decisions.
+- **Unstructured & Unvalidated LLM Allocations**: Purely prompt-driven budget agents frequently hallucinate ineligible scopes, violate `max_spend_usd` or `ad_limits` caps, ignore secondary metric guardrails (`<=`, `<`, `>=`, `>`), or fail budget conservation (`sum(allocation_usd) + unallocated_budget_usd != budget_usd`).
+- **Siloed Creative & Telemetry Evaluation**: Traditional tabular optimizers ignore ad creative assets (images and videos) and timestamped video segment metrics, missing visual/CTA alignment with campaign briefs.
+
+---
+
+## Proposed Solution
+
+This project implements an autonomous, multimodal marketing analytics agent (`CampaignAgent`) that pairs **temporal `as_of` SQLite isolation** and **multimodal Gemini creative inspection** with **deterministic post-validation guardrails**:
+
+1. **Strict Temporal Isolation (`code/data_loader.py`)**: Filters all 8 SQLite evidence tables (`case_scopes`, `ads`, `ad_limits`, `delivery_report`, `outcome_reports`, `secondary_reports`, `ab_tests`, `video_segment_metrics`) and campaign briefs to `<= as_of` before any reasoning occurs.
+2. **Multimodal Creative Caching (`code/media_inspector.py`)**: Inspects image and video ad creatives via `google-genai` to extract visual subjects, text overlays, CTAs, and scene breakdowns, caching results in `code/media_cache.json`.
+3. **Deterministic Post-Validation (`CampaignAgent._post_validate`)**: Enforces `eligible == 1` scopes, `scope.max_spend_usd` and `ad_limits.max_spend_usd` caps, secondary metric compliance, and exact budget conservation before writing `output.csv`.
+
+---
+
+## Technical Approach & System Architecture
+
 ```mermaid
 flowchart LR
-    A["SQLite Evidence Stores & Briefs<br/>(8 DBs + 30 Campaign Briefs)"] --> B["DataLoader<br/>(as_of Cutoff Filter)"]
-    M["Ad Creative Assets<br/>(Images & Videos)"] --> C["MediaInspector<br/>(Gemini Multimodal + Cache)"]
-    B --> D["CampaignAgent<br/>(Precomputed Metrics + LLM)"]
+    A["SQLite Evidence Stores and Briefs (8 DBs + 30 Campaign Briefs)"] --> B["DataLoader (as_of Cutoff Filter)"]
+    M["Ad Creative Assets (Images and Videos)"] --> C["MediaInspector (Gemini Multimodal + Cache)"]
+    B --> D["CampaignAgent (Precomputed Metrics + LLM)"]
     C --> D
-    D --> E["Deterministic Post-Validator<br/>(Caps, Eligibility & Budget)"]
-    E --> F["output.csv<br/>(500 Campaign Plans)"]
-    F --> G["Automated Evaluator<br/>(evaluation.md & usage_report.md)"]
+    D --> E["Deterministic Post-Validator (Caps, Eligibility and Budget)"]
+    E --> F["output.csv (500 Campaign Plans)"]
+    F --> G["Automated Evaluator (evaluation.md and usage_report.md)"]
 ```
+
+---
+
+## Impact
+
+- **100% Evaluation Pass Rate**: Achieves **500 / 500 PASS** (0 WARN, 0 FAIL) in `code/evaluation/evaluation.md` across all 30 client campaigns and 500 decision requests.
+- **Zero Budget or Policy Violations**: Deterministic post-validation guarantees exact budget reconciliation, strict `as_of`-valid `evidence_refs_json` citations, and zero spend-cap or secondary-metric breaches.
+- **Resumable High-Throughput Execution**: Multi-threaded orchestration (8 worker threads) with JSONL checkpointing and round-robin `GEMINI_API_KEYS` rotation enables reliable, fault-tolerant batch processing.
 
 ---
 
